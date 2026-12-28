@@ -7,8 +7,8 @@ const rateLimit = require('express-rate-limit');
 
 const authRoutes = require('./routes/auth');
 const membersRoutes = require('./routes/members');
-const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
-const { assertSupabaseEnv, testSupabaseConnection } = require('./config/supabase');
+const { ApiError, asyncHandler, errorHandler, notFoundHandler } = require('./middleware/errorHandler');
+const { assertSupabaseEnv, getSupabaseConfigStatus, testSupabaseConnection } = require('./config/supabase');
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -20,32 +20,38 @@ const requiredEnv = [
   'JWT_SECRET'
 ];
 
-const validateEnvironment = () => {
-  const missing = requiredEnv.filter((name) => !process.env[name]);
+const getEnvironmentStatus = () => {
+  const missing = requiredEnv.filter((name) => !String(process.env[name] || '').trim());
+  const supabaseStatus = getSupabaseConfigStatus();
 
-  if (missing.length > 0) {
-    throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
+  return {
+    ok: missing.length === 0 && supabaseStatus.ok,
+    missing,
+    invalid: supabaseStatus.invalid
+  };
+};
+
+const validateEnvironment = () => {
+  const status = getEnvironmentStatus();
+
+  if (status.missing.length > 0) {
+    throw new Error(`Missing required environment variables: ${status.missing.join(', ')}`);
   }
 
   assertSupabaseEnv();
 };
 
+const normalizeOrigin = (origin) => String(origin || '').trim().replace(/\/+$/, '');
+
 const parseAllowedOrigins = () => {
   const configured = process.env.ALLOWED_ORIGINS || '';
   return configured
     .split(',')
-    .map((origin) => origin.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
 };
 
 const allowedOrigins = parseAllowedOrigins();
-
-app.get('/api/cors-test', (req, res) => {
-  res.json({
-    origin: req.headers.origin,
-    allowedOrigins
-  });
-});
 
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
@@ -53,12 +59,18 @@ app.disable('x-powered-by');
 app.use(helmet());
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+    if (!origin || allowedOrigins.length === 0) {
       callback(null, true);
       return;
     }
 
-    callback(new Error(`Origin is not allowed by CORS: ${origin}`));
+    const normalized = normalizeOrigin(origin);
+    if (allowedOrigins.includes(normalized)) {
+      callback(null, true);
+      return;
+    }
+
+    callback(new ApiError(403, 'CORS_ORIGIN_DENIED', `Origin is not allowed by CORS: ${origin}`));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -82,12 +94,52 @@ app.use('/api', rateLimit({
   }
 }));
 
-app.get('/api/health', (req, res) => {
+app.get('/', (req, res) => {
   res.status(200).json({
-    status: 'ok',
-    timestamp: new Date().toISOString()
+    success: true,
+    service: 'penta-minds-api',
+    health: '/api/health'
   });
 });
+
+app.get('/api/cors-test', (req, res) => {
+  res.json({
+    origin: req.headers.origin || null,
+    allowedOrigins
+  });
+});
+
+app.get('/api/health', asyncHandler(async (req, res) => {
+  const envStatus = getEnvironmentStatus();
+  const checkDb = req.query.db === '1' || req.query.check === 'db';
+
+  if (!checkDb) {
+    res.status(200).json({
+      status: envStatus.ok ? 'ok' : 'degraded',
+      timestamp: new Date().toISOString(),
+      configured: envStatus.ok
+    });
+    return;
+  }
+
+  if (!envStatus.ok) {
+    res.status(503).json({
+      status: 'misconfigured',
+      timestamp: new Date().toISOString(),
+      configured: false
+    });
+    return;
+  }
+
+  await testSupabaseConnection();
+
+  res.status(200).json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    configured: true,
+    database: 'connected'
+  });
+}));
 
 app.use('/api/admin', authRoutes);
 app.use('/api/team-members', membersRoutes);

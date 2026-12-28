@@ -1,4 +1,4 @@
-const { supabase } = require('../config/supabase');
+const { getSupabaseClient } = require('../config/supabase');
 const { ApiError } = require('../middleware/errorHandler');
 
 const memberColumns = [
@@ -16,22 +16,54 @@ const memberColumns = [
   'updated_at'
 ].join(',');
 
+const parseDisplayOrder = (value) => {
+  if (value === null || value === undefined) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const trimmed = String(value).trim();
+  if (!trimmed || trimmed.toUpperCase() === 'NULL') {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+};
+
+const sortMembers = (members) => [...members].sort((a, b) => {
+  const orderDiff = parseDisplayOrder(a.display_order) - parseDisplayOrder(b.display_order);
+  if (orderDiff !== 0) {
+    return orderDiff;
+  }
+
+  return String(a.member_name || '').localeCompare(String(b.member_name || ''));
+});
+
 const mapSupabaseError = (operation, error) => {
   if (!error) {
     return;
   }
 
+  const message = String(error.message || 'Unknown Supabase error.');
+  const isNetworkFailure = /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network/i.test(message);
+  const statusCode = isNetworkFailure ? 503 : 500;
+  const code = isNetworkFailure ? 'SUPABASE_UNREACHABLE' : 'SUPABASE_ERROR';
+
   throw new ApiError(
-    500,
-    'SUPABASE_ERROR',
-    `${operation} failed.`,
+    statusCode,
+    code,
+    `${operation} failed: ${message}`,
     {
-      message: error.message
+      supabaseCode: error.code || null,
+      hint: error.hint || null,
+      details: error.details || null,
+      message
     }
   );
 };
 
 const getAllMembers = async () => {
+  const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('team_members')
     .select(memberColumns)
@@ -40,10 +72,11 @@ const getAllMembers = async () => {
 
   mapSupabaseError('Fetching team members', error);
 
-  return data || [];
+  return sortMembers(data || []);
 };
 
 const getMemberBySlug = async (slug) => {
+  const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('team_members')
     .select(memberColumns)
@@ -56,6 +89,7 @@ const getMemberBySlug = async (slug) => {
 };
 
 const clearMemberImage = async (slug) => {
+  const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('team_members')
     .update({
@@ -64,7 +98,7 @@ const clearMemberImage = async (slug) => {
     })
     .eq('member_slug', slug)
     .select(memberColumns)
-    .single();
+    .maybeSingle();
 
   mapSupabaseError('Clearing member image', error);
 

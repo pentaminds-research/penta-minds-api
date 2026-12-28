@@ -17,32 +17,42 @@ const notFoundHandler = (req, res, next) => {
 };
 
 const errorHandler = (error, req, res, next) => {
-  const statusCode = error.statusCode || 500;
-  const code = error.code || 'INTERNAL_ERROR';
-  const message = statusCode >= 500 ? 'Internal server error.' : error.message;
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  const isJsonParseError = error instanceof SyntaxError && error.type === 'entity.parse.failed';
+  const statusCode = isJsonParseError ? 400 : (Number(error.statusCode) || 500);
+  const code = isJsonParseError ? 'INVALID_JSON' : (error.code || 'INTERNAL_ERROR');
+  const isProduction = process.env.NODE_ENV === 'production';
+  const publicMessage = statusCode >= 500
+    ? (isProduction ? 'Internal server error.' : (error.message || 'Internal server error.'))
+    : (isJsonParseError ? 'Request body contains invalid JSON.' : error.message);
 
   const payload = {
     success: false,
     error: {
       code,
-      message
+      message: publicMessage
     }
   };
 
-  if (error.details) {
+  if (error.details && (statusCode < 500 || !isProduction)) {
     payload.error.details = error.details;
   }
 
   const logPayload = {
     code,
     message: error.message,
+    details: error.details || undefined,
     method: req.method,
     path: req.originalUrl,
     statusCode
   };
 
   if (statusCode >= 500) {
-    console.error('API error:', logPayload);
+    console.error('API error:', logPayload, error.stack);
   } else {
     console.warn('API validation/client error:', logPayload);
   }

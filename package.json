@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node api/server.js",
     "dev": "nodemon api/server.js",
-    "check": "node --check api/server.js && node --check api/config/supabase.js && node --check api/middleware/errorHandler.js && node --check api/routes/auth.js && node --check api/routes/members.js && node --check api/services/supabaseService.js"
+    "check": "node --check api/server.js && node --check api/config/supabase.js && node --check api/middleware/auth.js && node --check api/middleware/errorHandler.js && node --check api/routes/auth.js && node --check api/routes/members.js && node --check api/services/supabaseService.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",
@@ -21,6 +21,6 @@
     "nodemon": "^3.1.7"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   }
 }

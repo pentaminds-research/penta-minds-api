@@ -62,6 +62,14 @@ router.delete('/:slug/image', requireAdmin, asyncHandler(async (req, res) => {
 
   const updated = await clearMemberImage(slug);
 
+  if (!updated) {
+    throw new ApiError(
+      404,
+      'MEMBER_NOT_FOUND',
+      'Team member was not found.'
+    );
+  }
+
   res.status(200).json({
     success: true,
     data: updated
