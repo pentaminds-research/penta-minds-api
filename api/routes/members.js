@@ -10,9 +10,22 @@ const {
 
 const router = express.Router();
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const allowedTeamTypes = new Set(['home', 'team']);
 
 router.get('/', asyncHandler(async (req, res) => {
-  const members = await getAllMembers();
+  const rawTeamType = typeof req.query.team_type === 'string'
+    ? req.query.team_type.trim().toLowerCase()
+    : '';
+
+  if (rawTeamType && !allowedTeamTypes.has(rawTeamType)) {
+    throw new ApiError(400, 'INVALID_TEAM_TYPE', 'team_type must be either "home" or "team".');
+  }
+
+  const includeUnassigned = req.query.include_unassigned === 'true';
+  const members = await getAllMembers({
+    teamType: rawTeamType || null,
+    includeUnassigned
+  });
 
   res.status(200).json({
     success: true,

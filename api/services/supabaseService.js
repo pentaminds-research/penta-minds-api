@@ -62,11 +62,19 @@ const mapSupabaseError = (operation, error) => {
   );
 };
 
-const getAllMembers = async () => {
+const getAllMembers = async ({ teamType = null, includeUnassigned = false } = {}) => {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
+  let query = supabase
     .from('team_members')
-    .select(memberColumns)
+    .select(memberColumns);
+
+  if (teamType) {
+    query = query.eq('team_type', teamType);
+  } else if (!includeUnassigned) {
+    query = query.not('team_type', 'is', null);
+  }
+
+  const { data, error } = await query
     .order('display_order', { ascending: true })
     .order('member_name', { ascending: true });
 
