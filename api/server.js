@@ -23,9 +23,15 @@ const requiredEnv = [
 const getEnvironmentStatus = () => {
   const missing = requiredEnv.filter((name) => !String(process.env[name] || '').trim());
   const supabaseStatus = getSupabaseConfigStatus();
+  const adminAuthConfigured = Boolean(
+    String(process.env.ADMIN_PASSWORD_HASH || '').trim() &&
+    String(process.env.JWT_SECRET || '').trim()
+  );
 
   return {
     ok: missing.length === 0 && supabaseStatus.ok,
+    supabaseConfigured: supabaseStatus.ok,
+    adminAuthConfigured,
     missing,
     invalid: supabaseStatus.invalid
   };
@@ -51,6 +57,33 @@ const parseAllowedOrigins = () => {
     .filter(Boolean);
 };
 
+const isOriginAllowed = (origin, allowedList) => {
+  const normalized = normalizeOrigin(origin);
+
+  return allowedList.some((pattern) => {
+    if (pattern === normalized) {
+      return true;
+    }
+
+    // Support wildcard subdomain entries such as https://*.pentaminds.in
+    const wildcardMatch = pattern.match(/^(https?:\/\/)\*\.(.+)$/i);
+    if (!wildcardMatch) {
+      return false;
+    }
+
+    try {
+      const parsed = new URL(normalized);
+      const baseHost = wildcardMatch[2].toLowerCase();
+      return (
+        `${parsed.protocol}//` === wildcardMatch[1].toLowerCase() &&
+        (parsed.hostname.toLowerCase() === baseHost || parsed.hostname.toLowerCase().endsWith(`.${baseHost}`))
+      );
+    } catch {
+      return false;
+    }
+  });
+};
+
 const allowedOrigins = parseAllowedOrigins();
 
 app.set('trust proxy', 1);
@@ -64,8 +97,7 @@ app.use(cors({
       return;
     }
 
-    const normalized = normalizeOrigin(origin);
-    if (allowedOrigins.includes(normalized)) {
+    if (isOriginAllowed(origin, allowedOrigins)) {
       callback(null, true);
       return;
     }
@@ -115,18 +147,22 @@ app.get('/api/health', asyncHandler(async (req, res) => {
 
   if (!checkDb) {
     res.status(200).json({
-      status: envStatus.ok ? 'ok' : 'degraded',
+      status: envStatus.ok ? 'ok' : (envStatus.supabaseConfigured ? 'partial' : 'degraded'),
       timestamp: new Date().toISOString(),
-      configured: envStatus.ok
+      configured: envStatus.ok,
+      supabaseConfigured: envStatus.supabaseConfigured,
+      adminAuthConfigured: envStatus.adminAuthConfigured
     });
     return;
   }
 
-  if (!envStatus.ok) {
+  if (!envStatus.supabaseConfigured) {
     res.status(503).json({
       status: 'misconfigured',
       timestamp: new Date().toISOString(),
-      configured: false
+      configured: false,
+      supabaseConfigured: false,
+      adminAuthConfigured: envStatus.adminAuthConfigured
     });
     return;
   }
@@ -136,7 +172,9 @@ app.get('/api/health', asyncHandler(async (req, res) => {
   res.status(200).json({
     status: 'ok',
     timestamp: new Date().toISOString(),
-    configured: true,
+    configured: envStatus.ok,
+    supabaseConfigured: true,
+    adminAuthConfigured: envStatus.adminAuthConfigured,
     database: 'connected'
   });
 }));
